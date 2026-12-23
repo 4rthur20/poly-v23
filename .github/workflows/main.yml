@@ -1,0 +1,60 @@
+name: Build Poly V23 APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build-Tools and Platform
+        run: |
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Compile and Package APK
+        run: |
+          mkdir -p build/gen build/obj build/apk
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+
+          $BUILD_TOOLS/aapt2 compile --dir res -o build/res.zip
+          $BUILD_TOOLS/aapt2 link -o build/unaligned.apk \
+            -I "$ANDROID_JAR" \
+            --manifest AndroidManifest.xml \
+            build/res.zip \
+            --java build/gen \
+            --auto-add-overlay
+
+          find src build/gen -name "*.java" > sources.txt
+          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -d build/obj @sources.txt
+
+          find build/obj -name "*.class" > classes.txt
+          $BUILD_TOOLS/d8 --lib "$ANDROID_JAR" --output build/apk @classes.txt
+
+          cd build/apk
+          zip -u ../unaligned.apk classes.dex
+          cd ../..
+
+          $BUILD_TOOLS/zipalign -f 4 build/unaligned.apk build/aligned.apk
+          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          $BUILD_TOOLS/apksigner sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android --out PolyVoiceV23.apk build/aligned.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PolyVoiceV23-APK
+          path: PolyVoiceV23.apk
